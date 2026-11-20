@@ -1,0 +1,33 @@
+[project]
+name = "grammerli"
+version = "0.1.0"
+description = "Local grammar correction CLI using a small Ollama model"
+readme = "README.md"
+authors = [
+    { name = "Tam Nguyen", email = "125776168+tam-nguyen-3@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "ollama>=0.6.3",
+    "pysbd>=0.3.4",
+    "typer>=0.29.2",
+]
+
+[project.scripts]
+grammerli = "grammerli.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.12.13,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+eval = [
+    "en-core-web-sm",
+    "errant>=3.0.2",
+]
+
+[tool.uv.sources]
+en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }
