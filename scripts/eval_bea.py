@@ -166,13 +166,13 @@ def main() -> None:
     if not a.m2.exists():
         sys.exit(f"Can't find {a.m2}. Download and extract the data (see --help) or pass --m2.")
 
-    from grammerli.llm import DEFAULT_MODEL, LLMError, correct_sentence
+    from grammerli.llm import DEFAULT_MODEL, LLMError, correct_paragraph
 
     model = a.model or DEFAULT_MODEL
     n = a.sample or "all"
     out = a.out or ROOT / "eval_runs" / f"{model.replace(':', '-').replace('/', '-')}_{a.m2.name.split('.')[0]}_{n}_s{a.seed}"
     try:
-        report = run(a.m2, out, lambda s: correct_sentence(s, model), a.sample, a.seed, a.cat)
+        report = run(a.m2, out, lambda s: correct_paragraph(s, model), a.sample, a.seed, a.cat)
     except LLMError as e:
         sys.exit(str(e))
     print(report)

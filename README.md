@@ -1,6 +1,6 @@
 # grammerli
 
-Local grammar correction in the terminal. A small Ollama model corrects your text one sentence at a time. grammerli then shows the edits as an inline diff and lets you accept all of them or review each one.
+Local grammar correction in the terminal. A small Ollama model corrects your text one paragraph at a time. grammerli then shows the edits as an inline diff and lets you accept all of them or review each one.
 
 ## Setup
 

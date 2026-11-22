@@ -99,7 +99,7 @@ def main(
         with ui.status(f"Checking with {model}…") as status:
             corrected = correct_text(
                 original, model,
-                on_sentence=lambda i, n: status.update(f"Checking with {model}… sentence {i}/{n}"),
+                on_paragraph=lambda i, n: status.update(f"Checking with {model}… paragraph {i}/{n}"),
             )
     except LLMError as e:
         ui.print(f"[red]{e}[/red]")

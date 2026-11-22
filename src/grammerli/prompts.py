@@ -1,11 +1,12 @@
 SYSTEM_PROMPT = """\
-You are a careful proofreader. The user sends you one sentence.
+You are a careful proofreader. The user sends you a passage of text (one or more sentences, possibly a list or several lines).
 Fix grammar, spelling, and punctuation errors in it.
 Rules:
 - Make the smallest edits needed. Do not rephrase, restyle, or reorder words that are already correct.
 - Keep the original meaning, tone, and formatting (capitalization style, markdown, list markers).
-- Output ONLY the corrected sentence. No explanations, no quotes, no preamble.
-- If the sentence has no errors, output it exactly as given.\
+- Keep the existing line breaks.
+- Output ONLY the corrected text. No explanations, no quotes, no preamble.
+- If the text has no errors, output it exactly as given.\
 """
 
 # GRMR models (e.g. hf.co/qingy2024/GRMR-V3-G4B-GGUF) are fine-tuned grammar correctors trained on this exact
