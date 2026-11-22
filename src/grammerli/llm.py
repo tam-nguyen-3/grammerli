@@ -1,6 +1,8 @@
 """Paragraph splitting + Ollama calls."""
 
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Callable
 
 import httpx
@@ -50,15 +52,26 @@ def _ask(text: str, model: str) -> str:
     return resp.message.content
 
 
-def correct_paragraph(text: str, model: str = DEFAULT_MODEL) -> str:
+@contextmanager
+def _ollama_errors(model: str | None = None) -> Iterator[None]:
     try:
-        raw = _ask(text, model)
+        yield
     except ollama.ResponseError as e:
-        if e.status_code == 404:
+        if e.status_code == 404 and model is not None:
             raise LLMError(f"Model '{model}' not found. Run: ollama pull {model}") from e
         raise LLMError(f"Ollama error: {e.error}") from e
-    except (ConnectionError, httpx.ConnectError) as e:
+    except (ConnectionError, httpx.TransportError) as e:
         raise LLMError("Can't reach Ollama. Start it with `ollama serve` or open the Ollama app.") from e
+
+
+def list_models() -> list[str]:
+    with _ollama_errors():
+        return sorted(entry.model for entry in ollama.list().models if entry.model)
+
+
+def correct_paragraph(text: str, model: str = DEFAULT_MODEL) -> str:
+    with _ollama_errors(model):
+        raw = _ask(text, model)
 
     out = raw.strip()
     # Small models sometimes wrap the answer in quotes the input didn't have.
