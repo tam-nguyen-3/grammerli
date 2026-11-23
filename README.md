@@ -1,6 +1,6 @@
 # grammerli
 
-Local grammar correction in the terminal. A small Ollama model corrects your text one paragraph at a time. grammerli then shows the edits as an inline diff and lets you accept all of them or review each one.
+Local grammar correction in the terminal and in Chrome textareas. A small Ollama model corrects your text one paragraph at a time. grammerli then shows the edits as an inline diff and lets you accept all of them or review each one.
 
 ## Setup
 
@@ -98,19 +98,35 @@ curl -sS http://127.0.0.1:8000/rewrite \
 
 The rewrite prompt asks for clearer, more concise wording while preserving names, facts, tone, and formatting. Accept individual edits using the same UTF-16 offsets as `/check`. GRMR models support proofreading at `/check` and return HTTP 422 at `/rewrite`. Blank input returns an empty list on either extension route. A service connection failure or timeout returns HTTP 503 with the service named in `detail`.
 
-### Chrome extension integration
+## Chrome extension
 
-Give the extension the `storage` permission and `http://127.0.0.1/*` in `host_permissions`. Send requests from the service worker to FastAPI on port 8000. [Chrome extension network requests](https://developer.chrome.com/docs/extensions/develop/concepts/network-requests)
+1. Start LanguageTool and the local FastAPI server using the commands above. For **Rewrite**, start Ollama and run `ollama pull qwen2.5:7b` once.
+2. Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and choose this repository’s `extension/` directory. Pin **Grammerli** from Chrome’s Extensions menu for quick access.
+3. On a page with an ordinary textarea, click the toolbar icon and focus the field. Grammerli checks changed paragraphs after a 300 ms pause. Choose a replacement to apply it. **Remember this name** saves the exact spelling in this Chrome profile for future quick checks.
+4. Select a passage and click **Rewrite**. Tick the edits you want and choose **Apply selected**, or choose **Cancel** to keep the passage. Rewrite uses the backend’s default model. You can use Tab, Space, and Enter to review from the keyboard.
 
-- After **300 ms** without typing, send the changed paragraph to `POST /check/quick`. Include names remembered in `chrome.storage.local`. Issue offsets are relative to that submitted paragraph.
-- When the user clicks **Rewrite**, send their selection to `POST /rewrite`. For the model picker, use `GET /models?task=rewrite`, which omits GRMR tags. Omit `model` for the default or send the saved tag for this request. If a saved tag disappears, show it as unavailable until the user chooses again.
-- Associate each response with its field, text range, and input revision. Discard stale responses after typing or accepting a suggestion. Recheck after applying a quick fix because two issues can overlap.
-- Store model and vocabulary preferences locally. Choosing **Default** clears the model override. [Chrome extension storage](https://developer.chrome.com/docs/extensions/reference/api/storage)
+The panel follows one editable textarea in the top-level page. Clicking the toolbar icon again turns it off, and reloading starts with it off. Text goes to FastAPI at `127.0.0.1:8000`. The extension stores only remembered names.
+
+### Try it locally
+
+From the repository root, run:
+
+```bash
+uv run python -m http.server 8001 --bind 127.0.0.1 --directory tests
+```
+
+Open the [textarea smoke test](http://127.0.0.1:8001/textarea.html) in Chrome.
+
+- Enable Grammerli, focus **Draft**, and type `Quynh sent sent the invoice.` Accept the repeated-word suggestion. The field should read `Quynh sent the invoice.` If the name is flagged, choose **Remember this name** and check that the spelling alert disappears.
+- Try a rewrite with two paragraphs, such as “At this point in time, we are in a position to send the invoice.” and “Due to the fact that it is late, we will postpone the meeting until a later date.” Select both, click **Rewrite**, and apply just one edit. The other proposed edits should leave the draft untouched.
+- Request another rewrite and type before it returns. Your newer text should survive. Focus **Notes** to move the panel, then toggle the extension off and verify that further typing leaves it closed.
+- To test recovery, stop the FastAPI process you started and type in an enabled field. Restart FastAPI and choose **Retry**. A failed downstream service instead shows the backend’s LanguageTool or Ollama error.
 
 ## Tests
 
 ```bash
 uv run pytest
+node --test tests/extension.test.cjs   # Node 22+; uses mocked extension requests
 ```
 
 ## Evaluation (BEA-2019 dev set)
