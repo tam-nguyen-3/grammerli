@@ -43,3 +43,11 @@ def apply_edits(original: str, edits: Iterable[Edit]) -> str:
     for e in sorted(edits, key=lambda e: e.start, reverse=True):
         text = text[: e.start] + e.replacement + text[e.end :]
     return text
+
+
+def utf16_offsets(text: str) -> list[int]:
+    """Map Python string boundaries to browser (and LanguageTool) UTF-16 offsets."""
+    offsets = [0]
+    for char in text:
+        offsets.append(offsets[-1] + (2 if ord(char) > 0xFFFF else 1))
+    return offsets

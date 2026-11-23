@@ -8,7 +8,7 @@ from typing import Callable
 import httpx
 import ollama
 
-from grammerli.prompts import GRMR_STOP, GRMR_TEMPLATE, SYSTEM_PROMPT
+from grammerli.prompts import GRMR_STOP, GRMR_TEMPLATE, REWRITE_PROMPT, SYSTEM_PROMPT
 
 DEFAULT_MODEL = "qwen2.5:7b"
 # Fixed (not per-call) so Ollama doesn't reload the model between paragraphs; big enough that long paragraphs
@@ -73,6 +73,10 @@ def correct_paragraph(text: str, model: str = DEFAULT_MODEL) -> str:
     with _ollama_errors(model):
         raw = _ask(text, model)
 
+    return _clean_output(text, raw)
+
+
+def _clean_output(text: str, raw: str) -> str:
     out = raw.strip()
     # Small models sometimes wrap the answer in quotes the input didn't have.
     if len(out) >= 2 and out[0] in _QUOTES and out[-1] in _QUOTES and text[0] not in _QUOTES:
@@ -89,6 +93,33 @@ def correct_text(
     on_paragraph: Callable[[int, int], None] | None = None,
 ) -> str:
     """Correct `text` one paragraph at a time, keeping the original whitespace around each paragraph."""
+    return _map_paragraphs(text, lambda core: correct_paragraph(core, model), on_paragraph)
+
+
+def rewrite_text(text: str, model: str = DEFAULT_MODEL) -> str:
+    """Rewrite each paragraph for clarity while preserving the original separators."""
+    if not text.strip():
+        return text
+    with ollama.Client(timeout=60.0) as client, _ollama_errors(model):
+        def rewrite(core: str) -> str:
+            response = client.chat(
+                model=model,
+                messages=[
+                    {"role": "system", "content": REWRITE_PROMPT},
+                    {"role": "user", "content": core},
+                ],
+                options={"temperature": 0, "num_ctx": NUM_CTX},
+            )
+            return _clean_output(core, response.message.content or "")
+
+        return _map_paragraphs(text, rewrite)
+
+
+def _map_paragraphs(
+    text: str,
+    transform: Callable[[str], str],
+    on_paragraph: Callable[[int, int], None] | None = None,
+) -> str:
     segments = split_paragraphs(text)
     todo = sum(1 for s in segments if s.strip())
     out = []
@@ -103,5 +134,5 @@ def correct_text(
             on_paragraph(i, todo)
         lead = seg[: len(seg) - len(seg.lstrip())]
         trail = seg[len(seg.rstrip()) :]
-        out.append(lead + correct_paragraph(core, model) + trail)
+        out.append(lead + transform(core) + trail)
     return "".join(out)
