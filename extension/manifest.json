@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Grammerli",
   "version": "0.1.0",
-  "description": "Review local grammar suggestions and rewrite selected text in a textarea.",
+  "description": "Review local grammar suggestions and rewrite selected text in textareas and Quill editors.",
   "action": { "default_title": "Toggle Grammerli on this page" },
   "background": { "service_worker": "worker.js" },
   "permissions": ["activeTab", "scripting", "storage"],

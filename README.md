@@ -1,6 +1,6 @@
 # grammerli
 
-Local grammar correction in the terminal and in Chrome textareas. A small Ollama model corrects your text one paragraph at a time. grammerli then shows the edits as an inline diff and lets you accept all of them or review each one.
+Local grammar correction in the terminal and in Chrome textareas and Quill editors. A small Ollama model corrects your text one paragraph at a time. grammerli then shows the edits as an inline diff and lets you accept all of them or review each one.
 
 ## Setup
 
@@ -102,10 +102,10 @@ The rewrite prompt asks for clearer, more concise wording while preserving names
 
 1. Start LanguageTool and the local FastAPI server using the commands above. For **Rewrite**, start Ollama and run `ollama pull qwen2.5:7b` once.
 2. Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and choose this repository’s `extension/` directory. Pin **Grammerli** from Chrome’s Extensions menu for quick access.
-3. On a page with an ordinary textarea, click the toolbar icon and focus the field. Grammerli checks changed paragraphs after a 300 ms pause. Choose a replacement to apply it. **Remember this name** saves the exact spelling in this Chrome profile for future quick checks.
+3. On a page with a textarea or Quill editor, click the toolbar icon and focus the field. After a 300 ms pause, Grammerli scans the text already in the focused field with local LanguageTool. As you type, it rechecks changed paragraphs. Choose a replacement to apply it. **Remember this name** saves the exact spelling in this Chrome profile for future quick checks.
 4. Select a passage and click **Rewrite**. Tick the edits you want and choose **Apply selected**, or choose **Cancel** to keep the passage. Rewrite uses the backend’s default model. You can use Tab, Space, and Enter to review from the keyboard.
 
-The panel follows one editable textarea in the top-level page. Clicking the toolbar icon again turns it off, and reloading starts with it off. Text goes to FastAPI at `127.0.0.1:8000`. The extension stores only remembered names.
+The panel follows one editable field in the top-level page. Quill 1.3 and 2.x are supported when the site exposes the editor instance directly or through a ReactQuill component with a matching editing-area ref. In Quill, quick checks cover changed text between line breaks and embeds. A rewrite can span multiple lines, and the panel skips edits that would change a line break or embed. Each accepted batch is one undo step with Quill’s History module. Clicking the toolbar icon again turns it off, and reloading starts with it off. Text goes to FastAPI at `127.0.0.1:8000`. The extension stores only remembered names.
 
 ### Try it locally
 
@@ -121,6 +121,12 @@ Open the [textarea smoke test](http://127.0.0.1:8001/textarea.html) in Chrome.
 - Try a rewrite with two paragraphs, such as “At this point in time, we are in a position to send the invoice.” and “Due to the fact that it is late, we will postpone the meeting until a later date.” Select both, click **Rewrite**, and apply just one edit. The other proposed edits should leave the draft untouched.
 - Request another rewrite and type before it returns. Your newer text should survive. Focus **Notes** to move the panel, then toggle the extension off and verify that further typing leaves it closed.
 - To test recovery, stop the FastAPI process you started and type in an enabled field. Restart FastAPI and choose **Retry**. A failed downstream service instead shows the backend’s LanguageTool or Ollama error.
+
+Open the [Quill smoke test](http://127.0.0.1:8001/quill.html) for real Quill 1.3.7 and 2.0.3 editors side by side with a textarea. It also includes a read-only and an editable ReactQuill field. The fixture loads pinned browser builds from jsDelivr.
+
+- Focus each Quill editor with Grammerli enabled. The repeated-word suggestion should appear for the existing sample before you type. Accept the fix. The image, bold text, and link should survive. Press Undo once to restore the repetition.
+- Select formatted text, move focus to **Rewrite**, and apply a subset of the proposed edits. Switch to the textarea and back, then toggle Grammerli off. The panel should follow focus while enabled and stay closed after disabling.
+- In the editable ReactQuill field, type `We sent sent the draft.` and apply the repeated-word fix. Verify the read-only field stays intact. Start another review, click **Remount editable field**, and focus the fresh field. Its initial text should be **Draft** and the old suggestions should be gone.
 
 ## Tests
 

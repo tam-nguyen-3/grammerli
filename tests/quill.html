@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grammerli Quill smoke test</title>
+<style>
+    body { margin: 2rem; font: 1rem/1.5 system-ui, sans-serif; }
+    .ql-container, textarea { width: min(28rem, 90%); }
+    .ql-editor, textarea { box-sizing: border-box; min-height: 4rem; padding: .5rem; border: 1px solid #888; }
+    .ql-editor p { margin: 0; }
+    .ql-editor img { width: 1em; height: 1em; background: #ddd; }
+    .ql-clipboard { position: absolute; left: -10000px; }
+</style>
+<h1>Quill smoke test</h1>
+<h2>Quill 1.3.7</h2><div id="v1"></div>
+<h2>Quill 2.0.3</h2><div id="v2"></div>
+<h2><label for="draft">Textarea</label></h2><textarea id="draft"></textarea>
+<h2>React-owned Quill editors</h2>
+<div id="react-editors"></div>
+<button type="button" id="remount">Remount editable field</button>
+<script src="https://cdn.jsdelivr.net/npm/quill@1.3.7/dist/quill.min.js" crossorigin="anonymous" integrity="sha384-QUJ+ckWz1M+a7w0UfG1sEn4pPrbQwSxGm/1TIPyioqXBrwuT9l4f9gdHWLDLbVWI"></script>
+<script>
+    const first = new Quill("#v1");
+</script>
+<script src="https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.js" crossorigin="anonymous" integrity="sha384-utBUCeG4SYaCm4m7GQZYr8Hy8Fpy3V4KGjBZaf4WTKOcwhCYpt/0PfeEe3HNlwx8"></script>
+<script>
+    const second = new Quill("#v2");
+    for (const editor of [first, second]) {
+        editor.setContents([
+            { insert: "Keep this line.\n🙂 " },
+            { insert: { image: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" } },
+            { insert: " We sent sent", attributes: { bold: true } },
+            { insert: " the draft", attributes: { link: "https://example.org/" } },
+            { insert: ".\n" },
+        ]);
+        editor.history.clear();
+    }
+</script>
+<script src="https://cdn.jsdelivr.net/npm/react@16.14.0/umd/react.production.min.js" crossorigin="anonymous" integrity="sha384-N7y5SSAooNlIfb9H750GR82ufkn1JXJFaCjg8pmt+OZuKcZoTvTGfog4d4taG/cF"></script>
+<script src="https://cdn.jsdelivr.net/npm/react-dom@16.14.0/umd/react-dom.production.min.js" crossorigin="anonymous" integrity="sha384-j7WmMv3OO6n8pZRATOsaMVEdZcHpoaTBIika/l92YM2AkEex72QunlTQlgmu+pI8"></script>
+<script src="https://cdn.jsdelivr.net/npm/react-quill-new@3.3.3/dist/react-quill.js" crossorigin="anonymous" integrity="sha384-Y1UQZfPSGByAWmgU/YVcuDvmHmpTfEUwzb3EgI2LONCDwuiJ9AkLNX9bC924R3F3"></script>
+<script>
+    const reactEditor = ReactQuill.default;
+    let generation = 0;
+    function mountEditors() {
+        ReactDOM.render(React.createElement("div", null,
+            React.createElement(reactEditor, {
+                id: "read-only", readOnly: true, theme: null, defaultValue: "Read-only reference",
+            }),
+            React.createElement(reactEditor, {
+                id: "editable", key: generation, theme: null, defaultValue: "<p><strong>Draft</strong></p>",
+            })
+        ), document.querySelector("#react-editors"));
+    }
+    mountEditors();
+    document.querySelector("#remount").addEventListener("click", () => {
+        generation++;
+        mountEditors();
+    });
+</script>
+</html>

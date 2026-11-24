@@ -7,10 +7,12 @@ chrome.action.onClicked.addListener(async (tab) => {
         const css = await (await fetch(chrome.runtime.getURL("panel.css"))).text();
         const [injection] = await chrome.scripting.executeScript({
             target: { tabId: tab.id },
-            files: ["editor.js", "panel.js", "content.js"],
+            files: ["adapters.js", "editor.js", "panel.js", "content.js"],
         });
+        const target = { tabId: tab.id, documentIds: [injection.documentId] };
+        await chrome.scripting.executeScript({ target, world: "MAIN", files: ["quill-bridge.js"] });
         await chrome.scripting.executeScript({
-            target: { tabId: tab.id, documentIds: [injection.documentId] },
+            target,
             func: (stylesheet) => globalThis.grammerliToggle(stylesheet),
             args: [css],
         });

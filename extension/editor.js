@@ -1,13 +1,13 @@
-// Loaded in the extension's isolated world. Each session owns exactly one textarea.
+// Shared review logic. Offsets are UTF-16 positions in the adapter's text snapshot.
 (() => {
-    function paragraphs(value) {
+    function paragraphs(value, separators) {
         const ranges = [];
         let start = 0;
         function add(end) {
             const text = value.slice(start, end);
             if (text.trim()) ranges.push({ start, text, issues: null });
         }
-        for (const separator of value.matchAll(/\n\s*\n/g)) {
+        for (const separator of value.matchAll(separators)) {
             add(separator.index);
             start = separator.index + separator[0].length;
         }
@@ -15,7 +15,7 @@
         return ranges;
     }
 
-    function changedParagraphs(previous, next, priorRanges, caret) {
+    function changedParagraphs(previous, next, priorRanges, caret, separators) {
         // Live input normally leaves the caret at the end of the changed span.
         // Use that boundary to disambiguate identical neighboring paragraphs.
         let left = 0;
@@ -28,7 +28,7 @@
         while (end > left && end - delta > left && previous[end - delta - 1] === next[end - 1]) end--;
 
         const previousAt = new Map(priorRanges.map(range => [range.start, range]));
-        const ranges = paragraphs(next);
+        const ranges = paragraphs(next, separators);
         for (const range of ranges) {
             const before = range.start + range.text.length <= left;
             if (!before && range.start < end) continue;
@@ -45,17 +45,17 @@
     }
 
     class Editor {
-        constructor(field, request, show) {
-            this.field = field;
+        constructor(adapter, request, show) {
+            this.adapter = adapter;
             this.request = request;
             this.show = show;
-            this.value = field.value;
-            this.ranges = paragraphs(this.value);
-            // Activation alone does not submit existing text.
-            for (const range of this.ranges) range.issues = [];
+            this.value = adapter.value;
+            this.revision = adapter.revision;
+            this.ranges = paragraphs(this.value, adapter.separators);
             this.work = new AbortController();
             this.composing = false;
             this.closed = false;
+            if (this.ranges.length) this.schedule();
         }
 
         invalidate() {
@@ -71,15 +71,16 @@
         }
 
         current(work) {
-            return !this.closed && this.work === work && this.field.isConnected
-                && !this.field.matches(":disabled, [readonly]") && this.field.value === this.value;
+            return !this.closed && this.work === work && this.adapter.editable
+                && this.adapter.revision === this.revision && this.adapter.value === this.value;
         }
 
-        input(composing = false) {
+        input(composing = false, caret = this.adapter.selection.end) {
             this.invalidate();
             this.composing = composing;
-            this.ranges = changedParagraphs(this.value, this.field.value, this.ranges, this.field.selectionEnd);
-            this.value = this.field.value;
+            this.ranges = changedParagraphs(this.value, this.adapter.value, this.ranges, caret, this.adapter.separators);
+            this.value = this.adapter.value;
+            this.revision = this.adapter.revision;
             this.show({ mode: "quick", message: "" });
             if (!composing) this.schedule();
         }
@@ -94,15 +95,22 @@
             const dirty = this.ranges.filter(range => range.issues === null);
             if (dirty.length) this.show({ mode: "quick", message: "Checking…" });
             try {
-                await Promise.all(dirty.map(async range => {
+                // Large prefilled fields can have many paragraphs. Check one at a time
+                // so changing fields or typing can also cancel the remaining requests.
+                for (const range of dirty) {
                     const issues = await this.request("quick", range.text, work.signal);
                     if (!this.current(work)) return;
                     if (!Array.isArray(issues) || !issues.every(issue => validSpan(range.text, issue)
                         && Array.isArray(issue.replacements) && issue.replacements.every(r => typeof r === "string"))) {
                         throw new Error("Grammerli returned an invalid suggestion.");
                     }
-                    range.issues = issues;
-                }));
+                    range.issues = issues.flatMap(issue => {
+                        if (!issue.replacements.length) return [issue];
+                        const replacements = issue.replacements.filter(replacement =>
+                            this.adapter.supports({ original: issue.original, replacement }));
+                        return replacements.length ? [{ ...issue, replacements }] : [];
+                    });
+                }
             } catch (error) {
                 if (this.current(work)) {
                     this.invalidate();
@@ -116,7 +124,9 @@
                 accept: replacement => {
                     if (!this.current(work) || !validSpan(range.text, issue)) return;
                     range.issues = null;
-                    this.replace(range.start + issue.start, range.start + issue.end, replacement);
+                    const start = range.start + issue.start;
+                    const end = range.start + issue.end;
+                    this.replace([{ start, end, original: issue.original, replacement }], start, end);
                 },
                 remember: () => this.remember(work, issue.original),
             })));
@@ -149,7 +159,7 @@
             await this.check(work);
         }
 
-        async rewrite(start = this.field.selectionStart, end = this.field.selectionEnd) {
+        async rewrite(start = this.adapter.selection.start, end = this.adapter.selection.end) {
             if (!this.current(this.work) || this.composing) return;
             const text = this.value.slice(start, end);
             if (!text.trim()) return;
@@ -163,18 +173,16 @@
                     && typeof edit.replacement === "string" && (!i || edits[i - 1].end <= edit.start))) {
                     throw new Error("Grammerli returned an invalid rewrite.");
                 }
+                const applicable = edits.filter(edit => this.adapter.supports(edit));
+                let message = applicable.length ? "Choose edits to apply." : "No edits suggested.";
+                if (applicable.length < edits.length) message = "Edits that change line breaks or embeds were skipped.";
                 this.show({
-                    mode: "review", message: edits.length ? "Choose edits to apply." : "No edits suggested.",
-                    edits, apply: selected => {
+                    mode: "review", message, edits: applicable, apply: selected => {
                         if (!this.current(work) || !selected.size) return;
-                        let result = text;
-                        for (let i = edits.length - 1; i >= 0; i--) {
-                            if (!selected.has(i)) continue;
-                            const edit = edits[i];
-                            if (!validSpan(this.field.value.slice(start, end), edit)) return;
-                            result = result.slice(0, edit.start) + edit.replacement + result.slice(edit.end);
-                        }
-                        this.replace(start, end, result);
+                        const accepted = applicable.filter((_, i) => selected.has(i)).map(edit => ({
+                            ...edit, start: start + edit.start, end: start + edit.end,
+                        }));
+                        if (accepted.length) this.replace(accepted, start, end);
                     },
                 });
             } catch (error) {
@@ -184,18 +192,14 @@
 
         cancelReview() {
             this.invalidate();
-            this.field.focus({ preventScroll: true });
+            this.adapter.root.focus({ preventScroll: true });
             return this.check(this.work);
         }
 
-        replace(start, end, replacement) {
+        replace(edits, start, end) {
             const work = this.work;
-            this.field.focus({ preventScroll: true });
-            if (!this.current(work)) return;
-            this.field.setRangeText(replacement, start, end, "preserve");
-            this.field.dispatchEvent(new InputEvent("input", {
-                bubbles: true, composed: true, inputType: "insertReplacementText", data: replacement,
-            }));
+            this.adapter.root.focus({ preventScroll: true });
+            if (this.current(work)) this.adapter.apply(edits, start, end);
         }
     }
 

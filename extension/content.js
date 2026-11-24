@@ -15,10 +15,6 @@
         }
     }
 
-    function editable(field) {
-        return field instanceof HTMLTextAreaElement && field.isConnected && !field.matches(":disabled, [readonly]");
-    }
-
     let sequence = 0;
     let enabled;
     globalThis.grammerliToggle = (css) => {
@@ -30,22 +26,37 @@
 
         enabled = new AbortController();
         const signal = enabled.signal;
+        document.dispatchEvent(new Event("grammerli:quill-start"));
         let detach;
         let field;
-        function attach(next) {
-            if (!editable(next) || next === field) return;
-            detach?.();
-            field = next;
+        function attach(target) {
+            const next = target instanceof HTMLTextAreaElement ? target : target?.closest?.(".ql-editor");
+            if (!next || next === field) return;
             const listeners = new AbortController();
             const options = { signal: listeners.signal };
-            const panel = new GrammerliPanel(field, css);
-            const editor = new GrammerliEditor(field, request, state => panel.render(state));
-            panel.editor = editor;
-            field.addEventListener("input", event => editor.input(event.isComposing || editor.composing), options);
-            field.addEventListener("compositionstart", () => editor.input(true), options);
-            field.addEventListener("compositionend", () => editor.input(false), options);
-            field.addEventListener("selectionchange", () => panel.selection(), options);
-            field.addEventListener("select", () => panel.selection(), options);
+            let adapter;
+            if (next instanceof HTMLTextAreaElement) {
+                adapter = new GrammerliTextarea(next);
+                if (!adapter.editable) return;
+                detach?.();
+            } else {
+                if (!next.isContentEditable || !next.closest(".ql-container")) return;
+                detach?.();
+                adapter = new GrammerliQuill(next, options);
+            }
+            field = next;
+            const panel = new GrammerliPanel(adapter, css);
+            let editor;
+            if (adapter.value === undefined) {
+                panel.render({ mode: "quick", message: "Grammerli can’t access this Quill editor." });
+            } else {
+                editor = new GrammerliEditor(adapter, request, state => panel.render(state));
+                panel.editor = editor;
+                adapter.listen((composing, caret) => editor.input(composing || editor.composing, caret),
+                    () => panel.selection(), options);
+                field.addEventListener("compositionstart", () => editor.input(true), options);
+                field.addEventListener("compositionend", () => editor.input(false), options);
+            }
             panel.root.addEventListener("keydown", event => {
                 if (event.key === "Escape" && panel.reviewing) {
                     event.preventDefault();
@@ -56,17 +67,17 @@
             window.addEventListener("resize", reposition, options);
             document.addEventListener("scroll", reposition, { ...options, capture: true, passive: true });
             const resize = new ResizeObserver(reposition);
-            resize.observe(field);
+            resize.observe(adapter.anchor);
             resize.observe(panel.host);
             const observer = new MutationObserver(() => {
-                if (!editable(field) || !panel.host.isConnected) detach();
+                if (!adapter.editable || !panel.host.isConnected) detach();
                 else reposition();
             });
             observer.observe(document.documentElement, {
-                subtree: true, childList: true, attributes: true, attributeFilter: ["readonly", "disabled"],
+                subtree: true, childList: true, attributes: true, attributeFilter: ["readonly", "disabled", "contenteditable"],
             });
             detach = () => {
-                editor.close();
+                editor?.close();
                 listeners.abort();
                 observer.disconnect();
                 resize.disconnect();
@@ -76,7 +87,10 @@
             };
         }
         document.addEventListener("focusin", event => attach(event.target), { capture: true, signal });
-        signal.addEventListener("abort", () => detach?.(), { once: true });
+        signal.addEventListener("abort", () => {
+            detach?.();
+            document.dispatchEvent(new Event("grammerli:quill-stop"));
+        }, { once: true });
         window.addEventListener("pagehide", () => {
             enabled.abort();
             enabled = null;

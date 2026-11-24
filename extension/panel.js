@@ -13,8 +13,8 @@
     }
 
     class Panel {
-        constructor(field, css) {
-            this.field = field;
+        constructor(adapter, css) {
+            this.adapter = adapter;
             this.host = element("grammerli-panel");
             this.root = this.host.attachShadow({ mode: "open" });
             const sheet = new CSSStyleSheet();
@@ -35,18 +35,18 @@
             panel.append(header, this.status, this.body, this.footer);
             this.root.append(panel);
             // Adjacent DOM placement makes the panel next in keyboard tab order.
-            field.after(this.host);
+            adapter.anchor.after(this.host);
             this.render({ mode: "quick", message: "Type to check, or select text to rewrite." });
         }
 
         selection() {
-            const { value, selectionStart, selectionEnd } = this.field;
+            const { value, selection } = this.adapter;
             this.rewrite.disabled = this.reviewing || this.editor?.composing
-                || !value.slice(selectionStart, selectionEnd).trim();
+                || !value?.slice(selection.start, selection.end).trim();
         }
 
         position() {
-            const rect = this.field.getBoundingClientRect();
+            const rect = this.adapter.anchor.getBoundingClientRect();
             const width = document.documentElement.clientWidth;
             const height = document.documentElement.clientHeight;
             const gap = 8;
@@ -121,7 +121,7 @@
             }
             if (hadFocus && (!this.root.activeElement || this.root.activeElement.disabled)) {
                 const next = this.body.querySelector("input, button") ?? this.footer.querySelector("button:enabled");
-                (next ?? this.field).focus({ preventScroll: true });
+                (next ?? this.adapter.root).focus({ preventScroll: true });
             }
             this.position();
         }
