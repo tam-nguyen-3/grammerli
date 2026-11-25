@@ -149,6 +149,42 @@ uv run python scripts/eval_bea.py                               # full dev set
 uv run python scripts/eval_bea.py --m2 data/wi+locness/m2/N.dev.gold.bea19.m2   # one level only
 ```
 
-Results go to `eval_runs/<run>/report.txt` (overall P/R/F0.5 + per-error-type table), with `hyp.jsonl` holding every model output. Re-running the same command resumes an interrupted run.
+Results go to `eval_runs/<run>/report.txt` (overall P/R/F0.5, p50/p95 latency per sentence, and a per-error-type table), with `hyp.jsonl` holding every model output. Re-running the same command resumes an interrupted run.
+
+### Other engines
+
+`--engine` scores something other than an Ollama model on the same sentences.
+
+```bash
+uv run python scripts/eval_bea.py --engine languagetool --sample 300    # needs LanguageTool on port 8081
+
+uv sync --group eval --group gector                                      # adds torch and transformers (~2 GB)
+mkdir -p data/gector && curl -L -o data/gector/verb-form-vocab.txt https://github.com/grammarly/gector/raw/master/data/verb-form-vocab.txt
+uv run python scripts/eval_bea.py --engine gector --keep-confidence 0.3 --min-error-prob 0.7 --sample 300
+uv run python scripts/eval_bea.py --engine languagetool+gector --keep-confidence 0.3 --min-error-prob 0.7 --sample 300
+```
+
+- `languagetool` accepts the first replacement of every issue that `/check/quick` would show.
+- `gector` runs [gotutiyan/gector](https://github.com/gotutiyan/gector), a PyTorch reimplementation of GECToR, one sentence at a time. `--gector-model` picks the Hugging Face weights (default `gotutiyan/gector-roberta-base-5k`, licensed for non-commercial use only) and `--device mps` uses the GPU. The group pins `transformers<5` because the package fails to load on 5.x.
+- `languagetool+gector` runs GECToR on LanguageTool's output.
+
+### Results (300 sentences, `--sample 300 --seed 0`)
+
+| Engine | Precision | Recall | F0.5 | p50 latency | p95 latency |
+|---|---|---|---|---|---|
+| LanguageTool 6.8, first replacement | 0.46 | 0.13 | 0.30 | 8 ms | 14 ms |
+| GECToR roberta-base, 0.3 / 0.7, CPU | 0.65 | 0.31 | 0.53 | 24 ms | 68 ms |
+| GECToR roberta-base, 0.3 / 0.6, CPU | 0.63 | 0.37 | 0.55 | 23 ms | 67 ms |
+| LanguageTool → GECToR, 0.3 / 0.7 | 0.57 | 0.38 | 0.52 | 44 ms | 83 ms |
+| GRMR-V3-G4B Q8 (Ollama) | 0.47 | 0.34 | 0.43 | 817 ms | 2,032 ms |
+| qwen2.5:7b (Ollama) | 0.38 | 0.43 | 0.39 | 932 ms | 2,130 ms |
+
+The GECToR pairs are `--keep-confidence` / `--min-error-prob`. They were chosen on a different sample (`--seed 1`), where 0.3 / 0.7 gave precision 0.70 and F0.5 0.57. On `--device mps` the same model takes 17 ms (p50) and 50 ms (p95). Measured on a MacBook Air M5 with LanguageTool running and no Ollama model loaded.
+
+How to read these:
+
+- GECToR was trained on W&I+LOCNESS, the corpus this dev set comes from, so its lead here is larger than it would be on other writing.
+- The data is British English and LanguageTool runs as `en-US`, so it loses points for edits such as `kilometres` → `kilometers`. It also loses a point whenever its first replacement is wrong, although the editor shows the alternatives.
+- GECToR's output is scored as space-separated tokens, which ERRANT sometimes re-splits (`'m` → `' m`). That accounts for 6 of its 94 false positives.
 
 Notes: the M2 source is pre-tokenized, so the script detokenizes it before sending it to the model and lets ERRANT re-tokenize the output. A do-nothing corrector gets F0.5 = 0.0 (9 spurious edits over the whole set). Returning the gold corrections scores about 0.86, not 1.0, because ERRANT 3 splits some edits differently from the version used to build the gold files. Compare runs with each other rather than against an ideal of 1.0.

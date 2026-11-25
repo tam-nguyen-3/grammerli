@@ -5,6 +5,9 @@ Usage:
     uv run python scripts/eval_bea.py --sample 300                 # quick run, ~5-10 min
     uv run python scripts/eval_bea.py                              # full dev set (4,384 sentences)
     uv run python scripts/eval_bea.py -m llama3.2:3b --sample 300  # compare a model on the same sample
+    uv run python scripts/eval_bea.py --engine languagetool --sample 300   # needs LanguageTool on port 8081
+    uv sync --group eval --group gector
+    uv run python scripts/eval_bea.py --engine gector --keep-confidence 0.3 --min-error-prob 0.6 --sample 300
 
 Get the data (free for non-commercial use, no form):
     https://www.cl.cam.ac.uk/research/nl/bea2019st/data/wi+locness_v2.1.bea19.tar.gz
@@ -80,6 +83,12 @@ def detokenize(tokens: str) -> str:
 
 # ---------- run ----------
 
+def percentile(values: list[float], q: float) -> float:
+    """Nearest-rank percentile: the smallest value with at least q% of the values at or below it."""
+    ordered = sorted(values)
+    return ordered[max(0, -(-len(ordered) * q // 100) - 1)]
+
+
 def run(
     m2_path: Path,
     out_dir: Path,
@@ -146,6 +155,7 @@ def run(
     report = (
         f"m2: {m2_path.name}   sentences: {len(idx)}   changed by model: {changed}\n"
         f"model time: {sum(secs) / 60:.1f} min total, {sum(secs) / len(secs):.2f} s/sentence\n"
+        f"latency per sentence: p50 {percentile(secs, 50):.3f} s, p95 {percentile(secs, 95):.3f} s\n"
         f"{overall}\n{by_type}"
     )
     (out_dir / "report.txt").write_text(report, encoding="utf-8")
@@ -156,24 +166,50 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--m2", type=Path, default=ROOT / "data/wi+locness/m2/ABCN.dev.gold.bea19.m2")
     p.add_argument("-m", "--model", default=None, help="Ollama model (default: grammerli's default)")
+    p.add_argument("--engine", default="ollama", choices=["ollama", "languagetool", "gector", "languagetool+gector"],
+                   help="what corrects the text; 'languagetool+gector' runs GECToR on LanguageTool's output")
+    p.add_argument("--gector-model", default="gotutiyan/gector-roberta-base-5k", help="Hugging Face id of a GECToR model")
+    p.add_argument("--keep-confidence", type=float, default=0.0, help="GECToR: bias added to the KEEP tag")
+    p.add_argument("--min-error-prob", type=float, default=0.0, help="GECToR: skip sentences below this error probability")
+    p.add_argument("--device", default="cpu", choices=["cpu", "mps"], help="GECToR: torch device")
     p.add_argument("--sample", type=int, default=None, help="random subset size (default: all)")
     p.add_argument("--seed", type=int, default=0, help="sampling seed; keep it fixed to compare models")
     p.add_argument("--cat", type=int, default=2, choices=[1, 2, 3],
                    help="error-type breakdown: 1 = M/R/U, 2 = POS type (VERB, PREP…), 3 = full (R:VERB:TENSE…)")
-    p.add_argument("--out", type=Path, default=None, help="output dir (default: eval_runs/<model>_<n>)")
+    p.add_argument("--out", type=Path, default=None, help="output dir (default: eval_runs/<engine or model>_<n>)")
     a = p.parse_args()
 
     if not a.m2.exists():
         sys.exit(f"Can't find {a.m2}. Download and extract the data (see --help) or pass --m2.")
 
-    from grammerli.llm import DEFAULT_MODEL, LLMError, correct_paragraph
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import eval_engines
+    from grammerli.languagetool import LanguageToolError
+    from grammerli.llm import DEFAULT_MODEL, LLMError
 
-    model = a.model or DEFAULT_MODEL
-    n = a.sample or "all"
-    out = a.out or ROOT / "eval_runs" / f"{model.replace(':', '-').replace('/', '-')}_{a.m2.name.split('.')[0]}_{n}_s{a.seed}"
+    def gector() -> tuple[str, Callable[[str], str]]:
+        name = f"{a.gector_model.split('/')[-1]}_k{a.keep_confidence:g}_e{a.min_error_prob:g}_{a.device}"
+        return name, eval_engines.gector_engine(a.gector_model, a.keep_confidence, a.min_error_prob, a.device)
+
     try:
-        report = run(a.m2, out, lambda s: correct_paragraph(s, model), a.sample, a.seed, a.cat)
-    except LLMError as e:
+        if a.engine == "ollama":
+            model = a.model or DEFAULT_MODEL
+            name, correct = model.replace(":", "-").replace("/", "-"), eval_engines.ollama_engine(model)
+        elif a.engine == "languagetool":
+            name, correct = "languagetool", eval_engines.languagetool_engine()
+        elif a.engine == "gector":
+            name, correct = gector()
+        else:
+            name, second = gector()
+            name, correct = "languagetool+" + name, eval_engines.chain(eval_engines.languagetool_engine(), second)
+    except (FileNotFoundError, ImportError) as e:
+        sys.exit(f"{e}\nGECToR needs: uv sync --group eval --group gector")
+
+    n = a.sample or "all"
+    out = a.out or ROOT / "eval_runs" / f"{name}_{a.m2.name.split('.')[0]}_{n}_s{a.seed}"
+    try:
+        report = run(a.m2, out, correct, a.sample, a.seed, a.cat)
+    except (LLMError, LanguageToolError) as e:
         sys.exit(str(e))
     print(report)
     print(f"Saved to {out}", file=sys.stderr)
