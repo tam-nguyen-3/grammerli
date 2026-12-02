@@ -64,6 +64,9 @@ def gector_engine(
     keep_confidence: float = 0.0,
     min_error_prob: float = 0.0,
     device: str = "cpu",
+    *,
+    revision: str | None = None,
+    warmup: bool = True,
 ) -> Corrector:
     if not VERB_VOCAB.exists():
         raise FileNotFoundError(f"Missing {VERB_VOCAB}. Download it from {VERB_VOCAB_URL}")
@@ -72,8 +75,8 @@ def gector_engine(
     from gector import GECToR, load_verb_dict, predict
     from transformers import AutoTokenizer
 
-    model = GECToR.from_pretrained(model_id).eval().to(device)
-    tokenizer = AutoTokenizer.from_pretrained(model_id)
+    model = GECToR.from_pretrained(model_id, revision=revision).eval().to(device)
+    tokenizer = AutoTokenizer.from_pretrained(model_id, revision=revision)
     encode, decode = load_verb_dict(str(VERB_VOCAB))
     # GECToR is trained on spaCy-style tokens ("do n't", "school ."), split on single spaces.
     nlp = spacy.blank("en")
@@ -89,7 +92,8 @@ def gector_engine(
                 keep_confidence=keep_confidence, min_error_prob=min_error_prob, batch_size=1,
             )[0]
 
-    correct("Warm up so the first timed sentence does not pay for lazy initialisation .")
+    if warmup:
+        correct("Warm up so the first timed sentence does not pay for lazy initialisation .")
     return correct
 
 

@@ -30,6 +30,7 @@ dev = [
 eval = [
     "en-core-web-sm",
     "errant>=3.0.2",
+    "nltk==3.9.2",
 ]
 gector = [
     "gector",
