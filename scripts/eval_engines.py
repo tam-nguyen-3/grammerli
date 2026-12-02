@@ -8,18 +8,12 @@ import asyncio
 import contextlib
 import io
 from collections.abc import Callable, Iterable
-from pathlib import Path
+from grammerli.gector_engine import GECTOR_MODEL, VERB_VOCAB, load_predictor
 
 from grammerli.edits import Edit, apply_edits, utf16_offsets
 from grammerli.languagetool import Issue
 
 Corrector = Callable[[str], str]
-
-ROOT = Path(__file__).resolve().parent.parent
-VERB_VOCAB = ROOT / "data/gector/verb-form-vocab.txt"
-VERB_VOCAB_URL = "https://github.com/grammarly/gector/raw/master/data/verb-form-vocab.txt"
-GECTOR_MODEL = "gotutiyan/gector-roberta-base-5k"
-
 
 def ollama_engine(model: str) -> Corrector:
     from grammerli.llm import correct_paragraph
@@ -68,16 +62,9 @@ def gector_engine(
     revision: str | None = None,
     warmup: bool = True,
 ) -> Corrector:
-    if not VERB_VOCAB.exists():
-        raise FileNotFoundError(f"Missing {VERB_VOCAB}. Download it from {VERB_VOCAB_URL}")
-
     import spacy
-    from gector import GECToR, load_verb_dict, predict
-    from transformers import AutoTokenizer
 
-    model = GECToR.from_pretrained(model_id, revision=revision).eval().to(device)
-    tokenizer = AutoTokenizer.from_pretrained(model_id, revision=revision)
-    encode, decode = load_verb_dict(str(VERB_VOCAB))
+    predict_tokens = load_predictor(model_id, keep_confidence, min_error_prob, device, revision)
     # GECToR is trained on spaCy-style tokens ("do n't", "school ."), split on single spaces.
     nlp = spacy.blank("en")
 
@@ -87,10 +74,7 @@ def gector_engine(
             return text
         # predict() prints a progress line per iteration.
         with contextlib.redirect_stdout(io.StringIO()):
-            return predict(
-                model, tokenizer, [" ".join(tokens)], encode, decode,
-                keep_confidence=keep_confidence, min_error_prob=min_error_prob, batch_size=1,
-            )[0]
+            return predict_tokens(" ".join(tokens))
 
     if warmup:
         correct("Warm up so the first timed sentence does not pay for lazy initialisation .")

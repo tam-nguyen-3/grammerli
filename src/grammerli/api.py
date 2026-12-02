@@ -1,14 +1,17 @@
 """Local HTTP API for grammar suggestions."""
 
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Literal
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
+from starlette.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from grammerli.gector_engine import GectorChecker
 from grammerli.edits import extract_edits, utf16_offsets
 from grammerli.languagetool import Issue, LanguageToolError, quick_check
 from grammerli.llm import DEFAULT_MODEL, LLMError, correct_text, is_grmr, list_models, rewrite_text
@@ -16,6 +19,11 @@ from grammerli.llm import DEFAULT_MODEL, LLMError, correct_text, is_grmr, list_m
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    engine = os.getenv("GRAMMERLI_QUICK_ENGINE", "gector")
+    if engine not in {"gector", "languagetool"}:
+        raise ValueError("GRAMMERLI_QUICK_ENGINE must be gector or languagetool")
+    app.state.quick_engine = engine
+    app.state.gector = GectorChecker()
     async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
         app.state.languagetool = client
         yield
@@ -80,6 +88,12 @@ def check(request: CheckRequest) -> CheckResponse:
 
 @app.post("/check/quick")
 async def check_quick(body: QuickRequest, request: Request) -> QuickResponse:
+    if request.app.state.quick_engine == "gector":
+        try:
+            issues = await run_in_threadpool(request.app.state.gector.check, body.text)
+        except (ImportError, OSError, RuntimeError, ValueError) as exc:
+            raise HTTPException(status_code=503, detail=f"GECToR unavailable. Start with --group gector and check the model assets. {exc}") from exc
+        return QuickResponse(issues=issues)
     try:
         issues = await quick_check(request.app.state.languagetool, body.text, body.known_names)
     except LanguageToolError as exc:

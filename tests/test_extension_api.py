@@ -12,7 +12,8 @@ from grammerli.prompts import REWRITE_PROMPT
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
+    monkeypatch.setenv("GRAMMERLI_QUICK_ENGINE", "languagetool")
     with TestClient(app) as client:
         yield client
 
@@ -156,3 +157,75 @@ def test_grmr_remains_available_for_proofreading(client, monkeypatch, rewrite_ch
     assert client.post("/check", json={"text": "We are ready.", "model": tag}).json() == {"edits": []}
     assert generate.call_args.kwargs["raw"] is True
     rewrite_chat.assert_not_called()
+
+
+@pytest.mark.parametrize("engine", [None, "gector"])
+def test_gector_selection(monkeypatch, engine):
+    if engine is None:
+        monkeypatch.delenv("GRAMMERLI_QUICK_ENGINE", raising=False)
+    else:
+        monkeypatch.setenv("GRAMMERLI_QUICK_ENGINE", engine)
+    with TestClient(app) as client:
+        assert app.state.quick_engine == "gector"
+        assert client.post("/check/quick", json={"text": " "}).json() == {"issues": []}
+        monkeypatch.setattr(app.state.gector, "check", Mock(side_effect=FileNotFoundError("verb vocabulary")))
+        assert client.post("/check/quick", json={"text": "Hello"}).status_code == 503
+
+
+def test_invalid_quick_engine(monkeypatch):
+    monkeypatch.setenv("GRAMMERLI_QUICK_ENGINE", "unknown")
+    with pytest.raises(ValueError, match="GRAMMERLI_QUICK_ENGINE"), TestClient(app):
+        pass
+
+
+def test_gector_suggestions_preserve_source_spacing(monkeypatch):
+    pytest.importorskip("spacy")
+    from grammerli import gector_engine
+
+    predict = Mock(side_effect=lambda tokens: tokens.replace("go", "goes").replace("here .", "here now ."))
+    loader = Mock(return_value=predict)
+    monkeypatch.setattr(gector_engine, "load_predictor", loader)
+    monkeypatch.delenv("GRAMMERLI_QUICK_ENGINE", raising=False)
+    text = "🙂  I don't. She go here.\r\n\r\n\tI agree."
+    with TestClient(app) as client:
+        issues = client.post("/check/quick", json={"text": text}).json()["issues"]
+        assert client.post("/check/quick", json={"text": "I don't."}).json() == {"issues": []}
+    loader.assert_called_once_with()
+    assert len(issues) == 2
+    data = text.encode("utf-16-le")
+    for issue in reversed(issues):
+        start, end = issue["start"] * 2, issue["end"] * 2
+        assert data[start:end].decode("utf-16-le") == issue["original"]
+        data = data[:start] + issue["replacements"][0].encode("utf-16-le") + data[end:]
+    assert data.decode("utf-16-le") == text.replace("go here", "goes here now")
+
+
+@pytest.mark.parametrize(("text", "prediction", "deleted", "expected"), [
+    (
+        "Me and him goes to the store yesterday, and we buys a lot of apples, bananas and, oranges.",
+        "Me and him went to the store yesterday , and we buys a lot of apples , bananas and oranges .",
+        ",",
+        "Me and him goes to the store yesterday, and we buys a lot of apples, bananas and oranges.",
+    ),
+    ("Apples and ,oranges.", "Apples and oranges .", ",", "Apples and oranges."),
+    ("She sent sent it.", "She sent it .", " sent", "She sent it."),
+    ("She sent it yesterday.", "She sent it .", " yesterday", "She sent it."),
+    ("Apples and,  oranges.", "Apples and oranges .", ",", "Apples and  oranges."),
+    ("Apples and,\toranges.", "Apples and oranges .", ",", "Apples and\toranges."),
+])
+def test_gector_deletion_preserves_word_spacing(monkeypatch, text, prediction, deleted, expected):
+    pytest.importorskip("spacy")
+    from grammerli import gector_engine
+
+    monkeypatch.setattr(gector_engine, "load_predictor", lambda: Mock(return_value=prediction))
+    monkeypatch.setenv("GRAMMERLI_QUICK_ENGINE", "gector")
+    with TestClient(app) as client:
+        result = client.post("/check/quick", json={"text": text})
+
+    assert result.status_code == 200
+    deletion, = (issue for issue in result.json()["issues"] if issue["replacements"] == [""])
+    assert deletion["original"] == deleted
+    data = text.encode("utf-16-le")
+    start, end = deletion["start"] * 2, deletion["end"] * 2
+    assert data[start:end].decode("utf-16-le") == deleted
+    assert (data[:start] + data[end:]).decode("utf-16-le") == expected

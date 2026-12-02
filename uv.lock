@@ -529,6 +529,7 @@ eval = [
 ]
 gector = [
     { name = "gector" },
+    { name = "spacy" },
     { name = "transformers" },
 ]
 
@@ -553,6 +554,7 @@ eval = [
 ]
 gector = [
     { name = "gector", git = "https://github.com/gotutiyan/gector?rev=a4a342ed7c4733a34263443b605b7edffbef7099" },
+    { name = "spacy", specifier = ">=3.8.18" },
     { name = "transformers", specifier = ">=4.49,<5" },
 ]
 

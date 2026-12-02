@@ -7,14 +7,21 @@ Grammerli is a local English writing assistant and a project for comparing gramm
 
 ## Use the Chrome extension
 
-**Quick checks** use LanguageTool to flag issues such as typos, repeated words, and punctuation in textareas and supported Quill editors. Pick a suggested replacement to apply it. If a name gets flagged, **Remember this name** saves its exact spelling in your Chrome profile.
+**Quick checks** use GECToR by default or LanguageTool for rule-based suggestions in textareas and supported Quill editors. Pick a suggested replacement to apply it. If a name gets flagged, **Remember this name** saves its exact spelling in your Chrome profile.
 
 **Rewrite** uses a local Ollama model to suggest clearer, more concise wording for a passage you select. Tick the edits you want and click **Apply selected**. The prompt asks the model to preserve names, facts, tone, and formatting.
 
 ### Get your first suggestion
 
 1. From the repository root, install the Python 3.12+ project with `uv sync`.
-2. Start LanguageTool on `127.0.0.1:8081`. The following commands use Homebrew on macOS.
+2. For GECToR, prepare its verb vocabulary from the repository root. The first nonblank check loads the model and downloads uncached weights.
+
+   ```bash
+   mkdir -p data/gector
+   curl -fL -o data/gector/verb-form-vocab.txt https://raw.githubusercontent.com/grammarly/gector/master/data/verb-form-vocab.txt
+   ```
+
+   For LanguageTool, start LanguageTool on `127.0.0.1:8081`. The following commands use Homebrew on macOS.
 
    ```bash
    brew install languagetool
@@ -25,7 +32,11 @@ Grammerli is a local English writing assistant and a project for comparing gramm
 3. Start the Grammerli API in a terminal and leave it running.
 
    ```bash
-   uv run uvicorn grammerli.api:app --host 127.0.0.1 --port 8000
+   # GECToR (default, or set GRAMMERLI_QUICK_ENGINE=gector explicitly)
+   uv run --group gector uvicorn grammerli.api:app --host 127.0.0.1 --port 8000
+
+   # Alternatively, use LanguageTool
+   GRAMMERLI_QUICK_ENGINE=languagetool uv run uvicorn grammerli.api:app --host 127.0.0.1 --port 8000
    ```
 
 4. Open `chrome://extensions`, enable **Developer mode**, and choose **Load unpacked**. Select the repository's `extension/` directory.
@@ -35,7 +46,7 @@ Grammerli is a local English writing assistant and a project for comparing gramm
    uv run python -m http.server 8001 --bind 127.0.0.1 --directory tests
    ```
 
-For **Rewrite**, install and start Ollama, then run `ollama pull qwen2.5:7b` once. Select a passage in an enabled field and click **Rewrite**. Quick checks work with LanguageTool alone.
+For **Rewrite**, install and start Ollama, then run `ollama pull qwen2.5:7b` once. Select a passage in an enabled field and click **Rewrite**. Quick checks run independently of Ollama.
 
 Draft text goes to the local API on port 8000 for processing on your machine. The extension stores remembered names in Chrome. Click the toolbar icon again to turn Grammerli off for that page.
 
@@ -56,7 +67,7 @@ Compare results within each benchmark. ERRANT and M² match edits differently.
 
 | Engine or model | Role in Grammerli |
 | --- | --- |
-| LanguageTool | Fast, rule-based US English checking. It powers live suggestions in Chrome. The benchmark takes the first replacement for each eligible issue, while Chrome shows the available choices. |
+| LanguageTool | Fast, rule-based US English checking. It optionally powers live suggestions in Chrome. The benchmark takes the first replacement for each eligible issue, while Chrome shows the available choices. |
 | GECToR | A dedicated model that predicts targeted edits, such as changing a verb form. Its confidence thresholds control how readily it edits. |
 | LanguageTool → GECToR | Runs GECToR on LanguageTool's corrected text to test whether a second pass catches more reference edits and what it costs in precision and latency. |
 | Qwen 2.5 7B | The default general-purpose Ollama model. It handles rewrites in Chrome, and the evaluator uses it with a proofreading prompt. |
@@ -175,7 +186,7 @@ Unchanged, empty, and whitespace-only input returns `{"edits":[]}`. Invalid fiel
 
 **Quick checks and rewrites**
 
-Quick checks need LanguageTool on loopback port 8081. The CLI and Ollama endpoints can run independently of LanguageTool.
+LanguageTool mode needs LanguageTool on loopback port 8081. The CLI and Ollama endpoints can run independently of LanguageTool.
 
 ```bash
 curl -sS http://127.0.0.1:8000/check/quick \
